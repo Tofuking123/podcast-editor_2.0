@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>口播剪辑工作台</title>
+  <link rel="stylesheet" href="src/styles/main.css">
+  <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js"></script>
+</head>
+<body>
+  <div id="app">
+    <!-- Step Navigation -->
+    <header class="header">
+      <div class="logo">
+        <span class="logo-icon">🎙</span>
+        <span class="logo-text">口播剪辑工作台</span>
+      </div>
+      <nav class="step-nav" id="stepNav">
+        <button class="step-btn active" data-step="1">
+          <span class="step-num">01</span>
+          <span class="step-label">上传转录</span>
+        </button>
+        <button class="step-btn" data-step="2">
+          <span class="step-num">02</span>
+          <span class="step-label">口气词</span>
+        </button>
+        <button class="step-btn" data-step="3">
+          <span class="step-num">03</span>
+          <span class="step-label">字幕标注</span>
+        </button>
+        <button class="step-btn" data-step="4">
+          <span class="step-num">04</span>
+          <span class="step-label">音效配乐</span>
+        </button>
+        <button class="step-btn" data-step="5">
+          <span class="step-num">05</span>
+          <span class="step-label">封面图</span>
+        </button>
+        <button class="step-btn" data-step="6">
+          <span class="step-num">06</span>
+          <span class="step-label">导出</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- API Key Banner -->
+    <div class="api-banner" id="apiBanner">
+      <span>⚙️ 需要 OpenAI API Key 来转录音频</span>
+      <div class="api-input-row">
+        <input type="password" id="apiKeyInput" placeholder="sk-..." />
+        <button onclick="saveApiKey()">保存</button>
+      </div>
+    </div>
+
+    <!-- Main Content -->
+    <main class="main">
+
+      <!-- Step 1: Upload & Transcribe -->
+      <section class="step-panel active" id="panel1">
+        <div class="panel-inner">
+          <div id="uploadZone" class="upload-zone" onclick="document.getElementById('fileInput').click()">
+            <div class="upload-icon">📹</div>
+            <div class="upload-title">拖入或点击上传口播视频</div>
+            <div class="upload-sub">支持 MP4 / MOV · 建议时长 3–5 分钟</div>
+          </div>
+          <input type="file" id="fileInput" accept="video/*,audio/*" style="display:none" onchange="handleFileSelect(event)">
+
+          <div class="file-info-card" id="fileInfoCard" style="display:none">
+            <div class="file-meta">
+              <span class="file-icon">🎬</span>
+              <div>
+                <div class="file-name" id="fileName">—</div>
+                <div class="file-size" id="fileSize">—</div>
+              </div>
+              <button class="reselect-btn" onclick="document.getElementById('fileInput').click()">重新选择</button>
+            </div>
+            <div class="progress-wrap" id="progressWrap" style="display:none">
+              <div class="progress-label" id="progressLabel">准备中…</div>
+              <div class="progress-bar-bg">
+                <div class="progress-bar-fill" id="progressFill" style="width:0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Stats after transcription -->
+          <div class="stats-row" id="statsRow" style="display:none">
+            <div class="stat-card">
+              <div class="stat-num" id="statDuration">—</div>
+              <div class="stat-lbl">原始时长</div>
+            </div>
+            <div class="stat-card danger">
+              <div class="stat-num" id="statFillers">—</div>
+              <div class="stat-lbl">口气词</div>
+            </div>
+            <div class="stat-card success">
+              <div class="stat-num" id="statEstimate">—</div>
+              <div class="stat-lbl">剪后预估</div>
+            </div>
+          </div>
+
+          <!-- Transcript Preview -->
+          <div class="transcript-wrap" id="transcriptWrap" style="display:none">
+            <div class="section-label">转录预览 <span class="label-hint">红色=口气词（点击可保留）· 蓝色=AI识别重点</span></div>
+            <div class="transcript-box" id="transcriptBox"></div>
+          </div>
+
+          <div class="action-row">
+            <button class="btn-primary" id="transcribeBtn" onclick="startTranscription()" style="display:none">
+              开始转录 →
+            </button>
+            <button class="btn-primary" id="nextBtn1" onclick="goToStep(2)" style="display:none">
+              下一步：处理口气词 →
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 2: Filler Words -->
+      <section class="step-panel" id="panel2">
+        <div class="panel-inner">
+          <div class="section-label">检测到的口气词 <span class="label-hint">点击取消选中 = 保留该词</span></div>
+          <div class="filler-tags" id="fillerTags"></div>
+
+          <div class="divider"></div>
+
+          <div class="section-label">停顿压缩</div>
+          <div class="range-row">
+            <label>超过此时长的停顿将被压缩</label>
+            <input type="range" min="0.1" max="2.0" step="0.1" value="0.5" id="pauseThreshold"
+              oninput="document.getElementById('pauseVal').textContent=parseFloat(this.value).toFixed(1)+'s'">
+            <span id="pauseVal">0.5s</span>
+          </div>
+
+          <div class="stats-row" style="margin-top:1.5rem">
+            <div class="stat-card danger">
+              <div class="stat-num" id="fillerSavings">~31s</div>
+              <div class="stat-lbl">口气词节省</div>
+            </div>
+            <div class="stat-card warning">
+              <div class="stat-num" id="pauseSavings">~18s</div>
+              <div class="stat-lbl">停顿压缩</div>
+            </div>
+            <div class="stat-card success">
+              <div class="stat-num" id="finalDuration">—</div>
+              <div class="stat-lbl">预计剪后时长</div>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button class="btn-secondary" onclick="goToStep(1)">← 返回</button>
+            <button class="btn-primary" onclick="goToStep(3)">下一步：生成字幕 →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 3: Subtitle & SFX -->
+      <section class="step-panel" id="panel3">
+        <div class="panel-inner">
+          <div class="section-label">字幕风格</div>
+          <div class="style-options" id="styleOptions">
+            <div class="style-card selected" data-style="xiaolin" onclick="selectStyle(this)">
+              <div class="style-card-head">
+                <span>小Lin说风格</span>
+                <span class="badge-rec">推荐</span>
+              </div>
+              <div class="sub-preview dark">
+                <div class="sub-main">你到底在等什么？</div>
+                <div class="sub-main">等它跌？还是等<span class="hl-yellow">你的钱跌完</span>？</div>
+                <div class="sub-sec">三年前就该买的人，现在还在等</div>
+              </div>
+            </div>
+            <div class="style-card" data-style="clean" onclick="selectStyle(this)">
+              <div class="style-card-head"><span>简洁白底</span></div>
+              <div class="sub-preview light">
+                <div class="sub-main dark-text">你到底在等什么？</div>
+                <div class="sub-main dark-text">等它跌？还是等<span class="hl-red">你的钱跌完</span>？</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+          <div class="section-label">音效标注预览 <span class="label-hint">AI 已根据台词内容自动打点</span></div>
+          <div class="sfx-timeline" id="sfxTimeline"></div>
+
+          <div class="divider"></div>
+          <div class="section-label">字幕设置</div>
+          <div class="range-row">
+            <label>字体大小</label>
+            <input type="range" min="16" max="30" step="1" value="22"
+              oninput="this.nextElementSibling.textContent=this.value+'px'">
+            <span>22px</span>
+          </div>
+          <div class="range-row">
+            <label>每行字数</label>
+            <input type="range" min="8" max="16" step="1" value="14"
+              oninput="this.nextElementSibling.textContent=this.value+'字'">
+            <span>14字</span>
+          </div>
+
+          <div class="section-label" style="margin-top:1rem">关键词高亮色</div>
+          <div class="color-opts">
+            <span class="color-opt selected" style="background:#FFD600" data-color="#FFD600" onclick="selectColor(this)"></span>
+            <span class="color-opt" style="background:#FF4444" data-color="#FF4444" onclick="selectColor(this)"></span>
+            <span class="color-opt" style="background:#4ADE80" data-color="#4ADE80" onclick="selectColor(this)"></span>
+            <span class="color-opt" style="background:#60A5FA" data-color="#60A5FA" onclick="selectColor(this)"></span>
+          </div>
+
+          <div class="action-row">
+            <button class="btn-secondary" onclick="goToStep(2)">← 返回</button>
+            <button class="btn-primary" onclick="goToStep(4)">下一步：音效配乐 →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 4: Music & SFX -->
+      <section class="step-panel" id="panel4">
+        <div class="panel-inner">
+          <div class="section-label">背景音乐</div>
+          <div class="music-list">
+            <div class="music-row selected" onclick="selectMusic(this)">
+              <div class="music-thumb" style="background:#EEF2FF">🎹</div>
+              <div class="music-info">
+                <strong>轻柔钢琴 · 专注系列</strong>
+                <span>85 BPM · 无版权 · 适合干货口播</span>
+              </div>
+              <button class="play-btn" onclick="event.stopPropagation()">▶</button>
+            </div>
+            <div class="music-row" onclick="selectMusic(this)">
+              <div class="music-thumb" style="background:#FFF7ED">🎸</div>
+              <div class="music-info">
+                <strong>低沉节拍 · 财经系列</strong>
+                <span>95 BPM · 无版权 · 适合财经/投资内容</span>
+              </div>
+              <button class="play-btn" onclick="event.stopPropagation()">▶</button>
+            </div>
+            <div class="music-row" onclick="selectMusic(this)">
+              <div class="music-thumb" style="background:#F0FDF4">🎵</div>
+              <div class="music-info">
+                <strong>轻快流行 · 生活系列</strong>
+                <span>110 BPM · 无版权 · 适合育儿/生活内容</span>
+              </div>
+              <button class="play-btn" onclick="event.stopPropagation()">▶</button>
+            </div>
+          </div>
+
+          <div class="range-row" style="margin-top:1rem">
+            <label>音乐音量</label>
+            <input type="range" min="5" max="40" step="1" value="18"
+              oninput="this.nextElementSibling.textContent=this.value+'%'">
+            <span>18%</span>
+          </div>
+
+          <div class="divider"></div>
+          <div class="section-label">特效音效包 <span class="label-hint">选中的音效将按规则自动打点</span></div>
+          <div class="sfx-grid">
+            <div class="sfx-item active" onclick="this.classList.toggle('active')">
+              <div class="sfx-icon">🔔</div>
+              <div class="sfx-name">叮 / 叮叮叮</div>
+              <div class="sfx-desc">重点数字出现时</div>
+            </div>
+            <div class="sfx-item active" onclick="this.classList.toggle('active')">
+              <div class="sfx-icon">😅</div>
+              <div class="sfx-name">综艺尴尬音</div>
+              <div class="sfx-desc">反常识转折后</div>
+            </div>
+            <div class="sfx-item active" onclick="this.classList.toggle('active')">
+              <div class="sfx-icon">💥</div>
+              <div class="sfx-name">噔——重击声</div>
+              <div class="sfx-desc">Punch line落地</div>
+            </div>
+            <div class="sfx-item active" onclick="this.classList.toggle('active')">
+              <div class="sfx-icon">💨</div>
+              <div class="sfx-name">咻 / DJ倒带</div>
+              <div class="sfx-desc">段落转场时</div>
+            </div>
+            <div class="sfx-item" onclick="this.classList.toggle('active')">
+              <div class="sfx-icon">⚡</div>
+              <div class="sfx-name">前方高能</div>
+              <div class="sfx-desc">预告重磅信息</div>
+            </div>
+            <div class="sfx-item active" onclick="this.classList.toggle('active')">
+              <div class="sfx-icon">😲</div>
+              <div class="sfx-name">what?! 惊讶音</div>
+              <div class="sfx-desc">天文数字之后</div>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button class="btn-secondary" onclick="goToStep(3)">← 返回</button>
+            <button class="btn-primary" onclick="goToStep(5)">下一步：生成封面 →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 5: Cover Image -->
+      <section class="step-panel" id="panel5">
+        <div class="panel-inner">
+          <div class="cover-layout">
+            <div class="cover-left">
+              <div class="section-label">封面预览</div>
+              <div class="cover-canvas" id="coverCanvas">
+                <div class="cover-overlay"></div>
+                <div class="cover-content">
+                  <div class="cover-tag" id="coverTag">澳洲买房</div>
+                  <div class="cover-title" id="coverTitle">等了3年房价涨了40%<br>他们还在等</div>
+                  <div class="cover-sub" id="coverSub">你真的准备好了吗？</div>
+                </div>
+              </div>
+              <div class="cover-style-row">
+                <button class="cover-style-btn selected" onclick="selectCoverStyle(this,'dark')">深色高级</button>
+                <button class="cover-style-btn" onclick="selectCoverStyle(this,'light')">白底简洁</button>
+                <button class="cover-style-btn" onclick="selectCoverStyle(this,'gradient')">渐变撞色</button>
+              </div>
+            </div>
+            <div class="cover-right">
+              <div class="section-label">封面文字</div>
+              <label class="field-label">话题标签</label>
+              <input type="text" id="coverTagInput" value="澳洲买房" oninput="updateCover()">
+              <label class="field-label">主标题（最多15字）</label>
+              <textarea id="coverTitleInput" rows="2" oninput="updateCover()">等了3年房价涨了40%，他们还在等</textarea>
+              <label class="field-label">副标题 / 悬念句</label>
+              <input type="text" id="coverSubInput" value="你真的准备好了吗？" oninput="updateCover()">
+
+              <button class="btn-secondary" style="width:100%;margin-top:1rem" onclick="generateCoverWithAI()">
+                ✨ AI 根据内容自动生成封面文案
+              </button>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button class="btn-secondary" onclick="goToStep(4)">← 返回</button>
+            <button class="btn-primary" onclick="goToStep(6)">下一步：导出视频 →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 6: Export -->
+      <section class="step-panel" id="panel6">
+        <div class="panel-inner">
+
+          <div class="export-summary">
+            <div class="summary-title">剪映指令包内容</div>
+            <div class="summary-list">
+              <div class="summary-item">
+                <span class="summary-icon">📄</span>
+                <div>
+                  <strong>字幕文件 .srt</strong>
+                  <span>小Lin说三层风格 · 高亮词已标注 · 直接导入剪映字幕轨道</span>
+                </div>
+              </div>
+              <div class="summary-item">
+                <span class="summary-icon">✂️</span>
+                <div>
+                  <strong>剪辑报告 .txt</strong>
+                  <span>每个口气词的精确时间戳 + 剪映操作步骤说明</span>
+                </div>
+              </div>
+              <div class="summary-item">
+                <span class="summary-icon">🔔</span>
+                <div>
+                  <strong>音效方案 .txt</strong>
+                  <span>每个音效的触发时间点 + 剪映音效名称</span>
+                </div>
+              </div>
+              <div class="summary-item">
+                <span class="summary-icon">🖼</span>
+                <div>
+                  <strong>封面图 .jpg（3:4）</strong>
+                  <span>深色高级感 · 适合小红书直接上传</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="workflow-banner">
+            <div class="workflow-title">📋 配合剪映模板使用流程</div>
+            <div class="workflow-steps">
+              <div class="workflow-step">
+                <span class="wf-num">1</span>
+                <span>剪映 → 我的模板 → 选你的口播模板 → 替换视频素材</span>
+              </div>
+              <div class="workflow-step">
+                <span class="wf-num">2</span>
+                <span>按「剪辑报告.txt」里的时间点，逐一删除口气词片段</span>
+              </div>
+              <div class="workflow-step">
+                <span class="wf-num">3</span>
+                <span>文字 → 识别字幕 → 导入本地字幕 → 选「字幕.srt」</span>
+              </div>
+              <div class="workflow-step">
+                <span class="wf-num">4</span>
+                <span>按「音效方案.txt」在对应时间点添加音效</span>
+              </div>
+              <div class="workflow-step">
+                <span class="wf-num">5</span>
+                <span>导出视频，封面图直接上传小红书</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="export-progress" id="exportProgress" style="display:none">
+            <div class="progress-label" id="exportLabel">准备生成…</div>
+            <div class="progress-bar-bg">
+              <div class="progress-bar-fill" id="exportFill" style="width:0%"></div>
+            </div>
+            <div class="progress-steps">
+              <div class="progress-step" id="pStep1">⬜ 生成字幕文件</div>
+              <div class="progress-step" id="pStep2">⬜ 生成剪辑报告</div>
+              <div class="progress-step" id="pStep3">⬜ 生成音效方案</div>
+              <div class="progress-step" id="pStep4">⬜ 生成封面图</div>
+              <div class="progress-step" id="pStep5">⬜ 打包 ZIP</div>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button class="btn-secondary" onclick="goToStep(5)">← 返回</button>
+            <button class="btn-export" id="exportBtn" onclick="startExport()">
+              📦 生成剪映指令包
+            </button>
+          </div>
+
+          <div class="download-area" id="downloadArea" style="display:none">
+            <div class="download-title">🎉 指令包已生成！</div>
+            <div class="download-main">
+              <button class="btn-download-main" id="dlZip">⬇ 下载完整指令包 .zip</button>
+            </div>
+            <div class="download-sep">或单独下载</div>
+            <div class="download-btns">
+              <button class="btn-download" id="dlSrt">字幕 .srt</button>
+              <button class="btn-download" id="dlReport">剪辑报告 .txt</button>
+              <button class="btn-download" id="dlCover">封面图 .jpg</button>
+            </div>
+          </div>
+
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="src/utils/transcribe.js"></script>
+  <script src="src/utils/fillerDetect.js"></script>
+  <script src="src/utils/subtitleGen.js"></script>
+  <script src="src/utils/sfxAnnotate.js"></script>
+  <script src="src/utils/coverGen.js"></script>
+  <script src="src/utils/export.js"></script>
+  <script src="src/app.js"></script>
+</body>
+</html>
